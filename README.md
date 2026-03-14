@@ -1,0 +1,2 @@
+# my-latexrenderer
+mylatexrendererplugin
