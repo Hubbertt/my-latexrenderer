@@ -1,133 +1,324 @@
-﻿# Advanced Latex Renderer
+<!-- Copyright 2026 Hubbertt. All Rights Reserved. -->
 
-[English Documentation](#english-documentation) | [中文文档](#中文文档)
+# AdvancedLatexRenderer
 
----
+## English
 
-<h2 id="english-documentation">English Documentation</h2>
+`AdvancedLatexRenderer` is an offline LaTeX rendering plugin for Unreal Engine 5.
 
-### 1. Overview
-**Advanced Latex Renderer** is a high-performance, cross-platform LaTeX to `UTexture2D` rendering engine for Unreal Engine. Built on top of **MicroTeX** and **NanoSVG**, it parses LaTeX mathematically and rasterizes it into high-quality, vector-like lossless images completely offline using pure C++.
+It converts LaTeX input into MicroTeX-authored layout plus Blend2D texture output, resolves layout metrics required by the host UI, and keeps its own managed font and raster path so it can ship independently. Optional SVG markup export remains available as an auxiliary/debug surface, but the production rendering path is texture-first. The plugin is intended for formula rendering workflows in UMG, Slate, and higher-level content systems.
 
-Unlike traditional WebBrowser-based solutions, this plugin has **zero network dependencies**, **no browser overhead**, and flawlessly integrates with UMG Rich Text natively. 
+### Modules
 
-### 2. Synergy & Soft-Coupling with Advanced Markdown
-This plugin works perfectly as a standalone LaTeX engine. However, it is structurally **soft-coupled** with our other plugin, **Advanced Markdown**. 
-* If you install both plugins, `Advanced Markdown` will automatically detect the LaTeX decorator and render math formulas written in Markdown seamlessly. 
-* If you only use one, there are **no missing references or crash issues**—formulas will simply fall back to raw text. This is a true plug-and-play architecture.
+- `LatexTextCore`: text shaping and font lookup support used by the formula pipeline
+- `LatexRenderShared`: shared interop contracts and lightweight transport types
+- `LatexRenderBackend`: MicroTeX integration and backend-facing formula payload/raster generation
+- `LatexRenderCore`: main runtime service, capability queries, request normalization, and texture output orchestration
+- `LatexUMG`: UMG-facing APIs and Blueprint integration
+- `LatexUMGEditor`: editor-only provider details integration
+- `LatexUMGEditorTests`: editor automation coverage for runtime and diagnostics bridges
 
-### 3. Project Settings
-You can configure the global behavior of the renderer without modifying C++ code.
-**Path:** `Edit -> Project Settings -> Plugins -> Advanced Latex Renderer`
-* **Max Svg Cache Size**: The maximum number of rasterized LaTeX `UTexture2D` kept in VRAM (Default: 100). 
-  * *Tip:* For PC/Console games heavy on math content, increase this to `300-500` for better performance. For Mobile (Android/iOS), keep it around `50-100` to save memory. The plugin uses a smart LRU cache—when the limit is reached, it safely clears old textures using UE's native Garbage Collection to prevent memory leaks.
+### Coupling Model
 
-### 4. Math Syntax & UMG Tags
-If you are using the `Advanced Markdown` plugin alongside this one, you can write math formulas directly using standard Markdown syntax. If used standalone, use the raw Rich Text tags.
+`AdvancedLatexRenderer` is independently shippable and usable on its own.
 
-* **Inline Math:**
-  * **Markdown:** `$ E=mc^2 $`
-  * **Raw Tag:** `<latex>E=mc^2</>`
-  * *Behavior:* Renders inline, automatically aligning its baseline with the surrounding text.
-* **Display / Block Math (Centered):**
-  * **Markdown:** `$$\int_0^\infty x^2 dx$$`
-  * **Raw Tag:** `<latex display="block">\int_0^\infty x^2 dx</>`
-  * *Behavior:* Automatically wraps to a new line and centers the formula within the UI block.
-* **Color Inheritance:**
-  * Formulas act like chameleons—they automatically inherit the text color of the surrounding UMG Rich Text Block or `<red>...</>` tags.
+It owns LaTeX parsing, managed font fallback, and the local Blend2D texture path. The runtime contract is texture-first and texture-only.
 
-### 5. Blueprint API Reference (Category: Advanced Latex)
-* **Render Latex to Texture (Async)**
-  * *Inputs:* `Latex Code` (String), `Text Size` (Float), `Text Color` (LinearColor), `Zoom` (Float).
-  * *Outputs:* Returns an execution pin `On Completed` with `FLatexRenderResult`.
-  * *Usage:* Best for generating high-quality dynamic formulas at runtime. The heavy pixel rasterization is safely offloaded to a background thread pool, guaranteeing **0ms hitches** on the game thread.
-* **Render Latex To Texture Sync**
-  * *Outputs:* Instantly returns `FLatexRenderResult`.
-  * *Usage:* Synchronous blocking render. Best used in Editor Utility Widgets or loading screens where immediate generation is required.
-* **Precache Latex Symbols**
-  * *Inputs:* Array of common symbols (e.g., `+`, `-`, `=`, `\pi`).
-  * *Usage:* Pre-renders specific symbols into VRAM during loading screens to eliminate micro-stutters upon their first appearance in UI.
-* **Clear Svg Texture Cache** / **Clear Specific Svg Cache**
-  * *Usage:* Manually and safely unroots cached textures to force garbage collection. Useful when closing a massive UI panel.
-* **Set Max Svg Cache Size** / **Get Max Svg Cache Size**
-  * *Usage:* Dynamically adjust the VRAM cache capacity at runtime (saves automatically to the project's config).
+### Public Integration Surface
 
-### 6. Technical Details & Compatibility
-* **Supported Engine Version:** Strictly tested and verified for **5.7.4**. 
-* **Supported Target Platforms:** Win64, Mac, Android, iOS.
-* **Dependencies:** MicroTeX and NanoSVG are fully integrated as static libraries. No additional environment setup or third-party installations are required by the user.
+Primary external entry points:
 
-### 7. Installation
-1. Close your Unreal Engine editor.
-2. Create a `Plugins` folder in your project's root directory (if it doesn't already exist).
-3. Drop the `AdvancedLatexRenderer` folder into the `Plugins` directory.
-4. Launch the project. When prompted to rebuild missing modules, click "Yes".
-5. Ensure the plugin is enabled via `Edit -> Plugins`.
+- `FLatexRenderCore`
+- `ULatexBlueprintAPI`
 
-### 8. Support
-For bug reports, feature requests, or technical support, please contact:
-* **Email / Issue Tracker:** `[Insert Your Email or GitHub/Gitee Link Here]`
+When `AdvancedMarkdownFlow` is present, `AdvancedLatexRenderer` can also act as a standard Markdown provider contributor:
 
----
+- runtime: LaTeX rendering remains behind the Markdown tag-provider contract
+- editor: `LatexUMGEditor` contributes LaTeX-specific parameter rows into Markdown's provider shell through Markdown's reflected details bridge instead of a compile-time module dependency
 
-<br>
+The current LaTeX sample registration shape is:
 
-<h2 id="中文文档">中文文档</h2>
+- `TagName = "latex"`
+- `ProviderName = "AdvancedLatexRenderer.Details"`
+- the reflected registration carries `ULatexMarkdownProviderSettings` as the provider-owned settings object class
+- property rows are surfaced in provider-contract order through `UMarkdownFlowDetailsBridge::RegisterRendererPropertyExtension(...)`, with optional property-presentation metadata registered alongside them
 
-### 1. 简介
-**Advanced Latex Renderer** 是一款专为虚幻引擎打造的高性能、全平台 LaTeX 数学公式渲染插件。它基于纯 C++，在底层利用 **MicroTeX** 与 **NanoSVG** 将 LaTeX 解析并光栅化为高质量、无损的 `UTexture2D`。
-本插件**零网络依赖、无内置浏览器开销**，支持跨平台虚拟文件系统（穿透移动端沙盒读取字体），并完美集成于 UMG 富文本组件中。
+Future custom-tag providers can follow the same pattern without introducing a third shared plugin.
 
-### 2. 与 Advanced Markdown 的软耦合联动
-本插件可以作为独立的数学公式引擎完美运行。同时，它与我们的另一款插件 **Advanced Markdown** 进行了极度优雅的**软耦合设计（Soft-Coupling）**。
-* 如果你同时安装了两款插件，Markdown 插件会自动识别并渲染标准 Markdown 文本中的数学公式。
-* 如果你拔掉其中任何一款，**绝不会产生引用报错或崩溃**，无法渲染的公式只会平滑回退为普通纯文本。
+Recommended APIs for external use:
 
-### 3. 项目全局设置
-无需修改 C++ 源码即可控制缓存策略：
-**路径:** `编辑 (Edit) -> 项目设置 (Project Settings) -> 插件 (Plugins) -> Advanced Latex Renderer`
-* **Max Svg Cache Size (最大缓存数量)**: 显存中保留的最大光栅化公式纹理数量（默认 100）。
-  * *建议:* PC 端如果包含大量公式，可调高至 `300-500` 提升性能；移动端建议保持 `50-100` 以节省内存。插件采用智能 LRU 机制安全移除旧纹理，交由引擎 GC 自动回收，彻底杜绝内存泄漏。
+- Capability queries: `FLatexRenderCore::GetRuntimeCapabilities()`
+- Output checks: `FLatexRenderCore::IsOutputModeSupported(...)`
+- Render requests: `FLatexRenderCore::RenderSync(...)`, `RenderAsync(...)`, `Precache(...)`
+- Optional markup export: `FLatexRenderCore::ExportSvgStringSync(...)`
+- Signature and normalization helpers: `FLatexRenderCore::BuildRequestSignature(...)`, `NormalizeInteropRenderRequestDescriptor(...)`
 
-### 4. 公式书写规范与底层标签
-搭配 `Advanced Markdown` 插件时可直接书写 Markdown 语法；单独使用时请在 UMG 富文本块中使用底层标签：
+### Output Model
 
-* **行内公式 (Inline Math):**
-  * **Markdown语法:** `$ E=mc^2 $`
-  * **底层富文本标签:** `<latex>E=mc^2</>`
-  * *排版表现:* 完美融入当前行文本流，并自动计算基线偏移（Baseline）与汉字/英文字母对齐。
-* **块级居中公式 (Display / Block Math):**
-  * **Markdown语法:** `$$\int_0^\infty x^2 dx$$`
-  * **底层富文本标签:** `<latex display="block">\int_0^\infty x^2 dx</>`
-  * *排版表现:* 自动换行，并在 UI 控件中居中独立显示。
-* **智能变色龙机制:** 公式会自动继承外层富文本（或高亮标签）的颜色，无需手动指定。
+Current production-facing output mode is `Texture`.
 
-### 5. 蓝图 API 详解 (分类目录: Advanced Latex)
-* **Render Latex to Texture (Async) / 异步渲染**
-  * *输入:* `Latex Code` (字符串), `Text Size` (字号), `Text Color` (颜色), `Zoom` (渲染精度，推荐2.0)。
-  * *输出:* 异步引脚 `On Completed` -> `Result` (包含生成纹理与基线的结构体)。
-  * *说明:* 运行时动态生成的首选方案。它利用专属后台线程池执行极度消耗 CPU 的像素光栅化操作，并安全返回给主线程，**即使同屏渲染 100 个复杂矩阵也绝对不会卡顿主线程**。
-* **Render Latex To Texture Sync / 同步渲染**
-  * *说明:* 阻塞主线程瞬间生成公式贴图。适合在 Editor Utility Widgets (编辑器工具) 或游戏 Loading 界面中使用。
-* **Precache Latex Symbols / 预热缓存**
-  * *说明:* 在游戏加载时提前将常用符号（如 `+`, `-`, `=`, `\pi`）渲染至显存，消除首次排版的微小延迟。
-* **Clear Svg Texture Cache / 清空缓存**
-  * *说明:* 放弃当前所有缓存贴图的所有权，强迫引擎垃圾回收。适合在关闭长篇阅读器 UI 时调用。
-* **Set Max Svg Cache Size / 动态设置缓存上限**
-  * *说明:* 蓝图运行时动态修改显存策略（自动保存至本地配置）。
+LaTeX rendering now draws directly through MicroTeX + Blend2D and produces authoritative texture pixels plus layout metrics in one path.
 
-### 6. 技术规格与兼容性
-* **支持的引擎版本:** 仅针对 **5.7.4** 版本进行了严格测试与验证。
-* **支持的打包平台:** Win64, Mac, Android, iOS。
-* **第三方依赖:** MicroTeX 与 NanoSVG 已作为静态库完全内置。用户开箱即用，无需配置任何额外环境或下载外部依赖。
+### Provider Layering
 
-### 7. 安装指南
-1. 关闭虚幻引擎编辑器。
-2. 如果项目根目录没有 `Plugins` 文件夹，请新建一个。
-3. 将 `AdvancedLatexRenderer` 文件夹完整拖入 `Plugins` 目录。
-4. 启动项目。如果引擎提示需要重新编译缺失的模块，请点击“是 (Yes)”。
-5. 在引擎的 `编辑 (Edit) -> 插件 (Plugins)` 面板中确认该插件已启用。
+When integrated with MarkdownFlow, the layering is:
 
-### 8. 技术支持
-如遇 Bug、有功能建议或需要技术支持，请联系：
-* **邮箱 / 问题追踪:** `[请在此处填写你的邮箱或 GitHub/Gitee 链接]`
+- Markdown shell / layout engine
+- LaTeX provider-facing integration contract
+- `AdvancedLatexRenderer` internal backend implementation
+
+MarkdownFlow should not depend on the internal Blend2D or MicroTeX details. It only consumes standard request, measure, render, and editor-extension outputs.
+
+### Managed Fonts
+
+The plugin now ships a controlled TeX-oriented font manifest and fallback chain inside its own package so that formula rendering remains stable when the plugin is distributed alone.
+
+- Official managed families include the shipped Computer Modern / math symbol set such as `cmr10`, `cmmi10`, `cmsy10`, `cmex10`, `cmss10`, `cmtt10`, `cmbx10`, and related variants
+- Generic requests such as `regular`, `serif`, `sans-serif`, `monospace`, `math`, and `symbol` are normalized onto the managed fallback chain first
+- Runtime aliases registered by the host are loaded ahead of unmanaged fallback and can be used to introduce additional font files without modifying the plugin package
+- Chinese characters inside MicroTeX text segments can be routed through a runtime alias named `AdvancedLatexRenderer.DocumentText` so they use the host document font instead of math fonts
+- External fonts outside the managed set are supported on a best-effort basis only; if they do not provide compatible glyph coverage or metrics, the plugin falls back to the managed chain instead of promising identical typography
+- The current source tree already bundles the managed TeX font files under `Resources/Fonts/...`, and the `DocumentText` aliases activate when the matching bundled files are present beside the plugin
+
+### Platform Notes
+
+- `AdvancedLatexRenderer.uplugin` currently exposes the runtime modules to `Win64`, `Mac`, `IOS`, and `Android` so project-level cross-platform compilation and packaging can resolve the plugin consistently.
+- `Win64` and `Android` remain the currently re-validated release targets in this repository.
+- `Texture` output is compiled directly from the source-managed `Blend2D` tree; no prebuilt runtime `.lib` is required in the plugin package.
+- The Android path has now been verified through a local end-to-end project build, including native arm64 compile, `libUnreal.so` link, and APK packaging.
+- `Mac` and `IOS` are kept enabled for project compilation/package workflows, but this README does not elevate them into a separate marketplace-style validation promise.
+
+### Installation
+
+1. Copy `AdvancedLatexRenderer` into the project `Plugins` directory.
+2. Regenerate project files if needed.
+3. Build the host project in Unreal Engine 5.7.
+4. Enable the plugin in the Unreal Editor.
+5. If you want Chinese document-text fallback, optionally ship matching files under `Resources/Fonts/DocumentText`; the runtime aliases are registered only when those files exist.
+
+### Support
+
+- Packaged documentation entry point: `README.md`
+- Support contact: `hubertwei97@gmail.com`
+- Fill `MarketplaceURL` in `AdvancedLatexRenderer.uplugin` only after the final Fab listing is created.
+
+### Third-Party Software
+
+The active source-build path currently depends on:
+
+- `MicroTeX`
+- `tinyxml2`
+- `stb`
+- `Blend2D`
+
+`AsmJit` may still appear in `ThirdPartyNotices.txt` because upstream Blend2D carries it for JIT-capable builds, but the current packaged runtime path keeps `BL_BUILD_NO_JIT=1`, so JIT is not part of the active shipping pipeline.
+
+`LatexTextCore` also links Unreal Engine-supplied `HarfBuzz`, `FreeType2`, `ICU`, `zlib`, and `UElibPNG`. These libraries are not vendored into the plugin root and remain governed by the Unreal Engine distribution that provides them.
+
+The repository preserves the relevant bundled-font license texts under `Resources/Fonts/...`. `Resources/Fonts/DocumentText/*.ttf` is now physically present in the source tree, so the related runtime aliases can participate in packaged builds.
+
+See `ThirdPartyNotices.txt` for license texts and preservation requirements.
+
+### Warning Governance
+
+- `LatexRenderBackend.Build.cs` keeps module-wide compatibility switches only because first-party glue and vendored sources still share one compile carrier.
+- First-party code should remain warning-clean; new suppressions should be localized to the specific vendor file or pragma site whenever possible.
+- The warning governance summary is intentionally kept in this README instead of a second release-facing root document.
+
+### Scope
+
+This plugin is responsible for:
+
+- offline LaTeX formula parsing and direct texture rasterization
+- formula layout metrics
+- Blueprint and runtime service entry points for formula rendering
+
+This plugin is not intended to provide:
+
+- Markdown document parsing
+- general-purpose SVG parsing or presentation
+- browser-style HTML or document rendering
+- project-specific content management logic
+
+### Packaging Guidance
+
+The formal Fab deliverable is the `AdvancedLatexRenderer` plugin root only.
+
+Keep `Source/...`, `Resources/...`, `README.md`, `LICENSE`, `CHANGELOG.md`, `ThirdPartyNotices.txt`, and `Config/FilterPlugin.ini`.
+
+Do not ship repository-level `MDLatex.uproject`, `BuildValidation`, host projects, or transient build outputs as part of the plugin package.
+
+### Documentation
+
+- Descriptor: `AdvancedLatexRenderer.uplugin`
+- Packaging filter: `Config/FilterPlugin.ini`
+- Backend build policy: `Source/LatexRenderBackend/LatexRenderBackend.Build.cs`
+- Core service: `Source/LatexRenderCore/Public/LatexRenderCoreService.h`
+- Blueprint API: `Source/LatexUMG/Public/LatexBlueprintAPI.h`
+- Font inventory and license mapping: `ThirdPartyNotices.txt`
+- Document-text font license: `Resources/Fonts/DocumentText/OFL.txt`
+- Changelog: `CHANGELOG.md`
+- Third-party notices: `ThirdPartyNotices.txt`
+- License: `LICENSE`
+
+## 中文
+
+`AdvancedLatexRenderer` 是一个面向 Unreal Engine 5 的离线 LaTeX 渲染插件。
+
+它负责把 LaTeX 输入转换为 `MicroTeX + Blend2D` 纹理输出与宿主界面所需的布局指标，并保有自身的受控字体链，因此可以独立发行和单独使用。可选的 SVG markup 导出仍然保留为辅助/调试接口，但正式渲染主路径是 texture-first。插件主要面向 UMG、Slate 以及更上层内容系统中的公式渲染场景。
+
+### 模块
+
+- `LatexTextCore`：公式链路所需的文本 shaping 与字体查找支持
+- `LatexRenderShared`：共享的互操作契约与轻量传输类型
+- `LatexRenderBackend`：MicroTeX 集成与面向后端的公式 payload / 纹理生成
+- `LatexRenderCore`：主运行时服务、能力查询、请求归一化与输出编排
+- `LatexUMG`：面向 UMG 的接口与 Blueprint 集成
+- `LatexUMGEditor`：编辑器侧 provider details 集成
+- `LatexUMGEditorTests`：运行时与诊断桥接相关的编辑器自动化覆盖
+
+### 耦合模型
+
+`AdvancedLatexRenderer` 可以独立发行、独立启用、独立使用。
+
+它自身负责 LaTeX 解析、受控字体 fallback，以及本地 texture 栅格输出；SVG markup 导出仅作为辅助接口保留。当前正式运行时契约是 texture-only。
+
+### 对外公开接口
+
+主要对外入口：
+
+- `FLatexRenderCore`
+- `ULatexBlueprintAPI`
+
+当项目同时安装 `AdvancedMarkdownFlow` 时，`AdvancedLatexRenderer` 也可以作为标准 Markdown provider 贡献方参与接入：
+
+- runtime：LaTeX 渲染继续收敛在 Markdown 的 tag-provider 契约之后
+- editor：`LatexUMGEditor` 通过 Markdown 提供的反射 details bridge，把 LaTeX 专属参数行注入 Markdown 的 provider 壳子，而不是直接编译依赖 Markdown 模块
+
+当前 LaTeX 样板的注册形态为：
+
+- `TagName = "latex"`
+- `ProviderName = "AdvancedLatexRenderer.Details"`
+- 反射注册载荷携带 `ULatexMarkdownProviderSettings` 作为 provider-owned settings object class
+- 通过 `LatexMarkdownProviderContract` 提供有序属性列表与属性展示描述，并由 `UMarkdownFlowDetailsBridge::RegisterRendererPropertyExtension(...)` 注入 Markdown 壳子
+
+未来任何自定义 tag provider 都可以沿用这套模式，而不需要引入第三个共享插件。
+
+建议对外优先使用：
+
+- 能力查询：`FLatexRenderCore::GetRuntimeCapabilities()`
+- 输出模式判断：`FLatexRenderCore::IsOutputModeSupported(...)`
+- 渲染请求：`FLatexRenderCore::RenderSync(...)`、`RenderAsync(...)`、`Precache(...)`
+- 复用型 SVG 导出：`FLatexRenderCore::ExportSvgStringSync(...)`
+- 签名与归一化辅助：`FLatexRenderCore::BuildRequestSignature(...)`、`NormalizeInteropRenderRequestDescriptor(...)`
+
+### 输出模型
+
+当前正式接入输出模式为：
+
+- `Texture`
+
+当前生产链路以 `Texture` 为主；若保留兼容枚举或调试链路，也不改变 provider 决定真实后端与最终交付数据格式这一原则。
+
+### Provider 分层
+
+当它与 MarkdownFlow 组合使用时，推荐分层为：
+
+- Markdown 壳层 / 排版引擎
+- LaTeX provider-facing 标准接入契约
+- `AdvancedLatexRenderer` 内部 backend 实现
+
+MarkdownFlow 不应依赖 Blend2D 或 MicroTeX 的内部细节；它只消费标准 request、measure、render 和 editor-extension 输出。
+
+### 受控字体
+
+插件现在在自身包内维护了一套 TeX 导向的受控字体 manifest 与 fallback 顺序，用于保证单独发行时公式排版仍然稳定。
+
+- 官方受控字体集合包括随包的 Computer Modern / 数学符号字体，例如 `cmr10`、`cmmi10`、`cmsy10`、`cmex10`、`cmss10`、`cmtt10`、`cmbx10` 及其相关变体
+- `regular`、`serif`、`sans-serif`、`monospace`、`math`、`symbol` 等通用家族名会先归一到受控 fallback 链
+- 宿主运行时注册的字体别名会优先参与解析，可在不改插件包的情况下接入额外字体文件
+- 官方受控集合之外的外部字体仅提供 best-effort 支持；若字形覆盖或度量不兼容，插件会回退到受控链，而不是承诺完全一致的排版结果
+- 当前源码树已经在 `Resources/Fonts/...` 下随包保留受控 TeX 字体与相关许可证文本；`DocumentText` 的字体别名会在对应随包字体文件存在时参与运行时解析
+
+### 平台说明
+
+- `AdvancedLatexRenderer.uplugin` 当前已向 `Win64`、`Mac`、`IOS`、`Android` 暴露运行时模块，以保证项目级跨平台编译与打包链路能稳定解析插件
+- `Win64` 与 `Android` 仍然是本仓库里已经重新完成验证的正式发行目标
+- `Texture` 输出现在直接由源码形态的 `Blend2D` 参与 UBT 编译，插件包内不需要预置运行时 `.lib`
+- Android 路线现已完成一次本地端到端实证构建，覆盖了 `arm64` 原生编译、`libUnreal.so` 链接以及 APK 打包
+- `Mac`、`IOS` 当前保留为项目编译/打包可用目标，但这里暂不把它们写成独立的 marketplace 式正式验证承诺
+
+### 安装方式
+
+1. 将 `AdvancedLatexRenderer` 复制到项目的 `Plugins` 目录
+2. 按需要重新生成工程文件
+3. 在 Unreal Engine 5.7 下编译宿主项目
+4. 在 Unreal Editor 中启用本插件
+5. 如需中文文本段字体回退，可额外随插件分发 `Resources/Fonts/DocumentText` 中的字体文件；只有这些文件实际存在时，对应运行时别名才会启用
+
+### 支持方式
+
+- 随包文档入口：`README.md`
+- 支持联系方式：`hubertwei97@gmail.com`
+- `AdvancedLatexRenderer.uplugin` 中的 `MarketplaceURL` 应在最终 Fab listing 创建后再回填
+
+### 第三方软件
+
+当前实际源码构建主路径依赖：
+
+- `MicroTeX`
+- `tinyxml2`
+- `stb`
+- `Blend2D`
+
+`AsmJit` 仍可能出现在 `ThirdPartyNotices.txt` 中，因为上游 Blend2D 会为支持 JIT 的构建形态保留相关许可证；但当前打包路径启用了 `BL_BUILD_NO_JIT=1`，JIT 不属于正式出货运行时链路。
+
+`LatexTextCore` 还会链接 Unreal Engine 自带的 `HarfBuzz`、`FreeType2`、`ICU`、`zlib` 与 `UElibPNG`。这些库不随插件根目录单独 vendor，而是继续受提供它们的 Unreal Engine 发行版约束。
+
+仓库在 `Resources/Fonts/...` 下保留了已随包字体对应的许可证文本。`Resources/Fonts/DocumentText/*.ttf` 现已在源码树中实际存在，因此相关运行时字体别名也能够参与正式打包链路。
+
+许可证全文与保留要求见 `ThirdPartyNotices.txt`。
+
+### Warning 治理
+
+- `LatexRenderBackend.Build.cs` 目前仍保留少量模块级兼容开关，因为第一方 backend glue 与仓库内第三方源码还共用同一个编译承载层。
+- 第一方代码应继续保持 warning-clean；若新增 warning，优先在具体 vendor 文件或局部 pragma 处收敛，而不是继续扩大模块级关闭范围。
+- 这部分 warning 治理摘要直接保留在本 README 中，不再额外分拆成第二份发行根目录文档。
+
+### 职责边界
+
+本插件负责：
+
+- 离线 LaTeX 公式解析
+- 公式布局指标计算
+- Blend2D 纹理输出
+- 可选的 SVG markup 导出接口
+- 公式渲染所需的 Blueprint 与运行时服务入口
+
+本插件不负责：
+
+- Markdown 文档解析
+- 通用 SVG 解析
+- 浏览器式 HTML 或文档渲染
+- 项目私有内容管理逻辑
+
+### 打包建议
+
+Fab 正式交付物只包含 `AdvancedLatexRenderer` 插件根目录本身。
+
+正式发版时保留 `Source/...`、`Resources/...`、`README.md`、`LICENSE`、`CHANGELOG.md`、`ThirdPartyNotices.txt` 与 `Config/FilterPlugin.ini`。
+
+不要把仓库级 `MDLatex.uproject`、`BuildValidation`、历史 HostProject 或瞬时构建产物打进插件发行包。
+
+### 相关文件
+
+- 描述文件：`AdvancedLatexRenderer.uplugin`
+- 打包过滤规则：`Config/FilterPlugin.ini`
+- Backend 构建策略：`Source/LatexRenderBackend/LatexRenderBackend.Build.cs`
+- 核心服务：`Source/LatexRenderCore/Public/LatexRenderCoreService.h`
+- Blueprint 接口：`Source/LatexUMG/Public/LatexBlueprintAPI.h`
+- 字体清单与许可证映射：`ThirdPartyNotices.txt`
+- 正文字体许可证：`Resources/Fonts/DocumentText/OFL.txt`
+- 更新记录：`CHANGELOG.md`
+- 第三方声明：`ThirdPartyNotices.txt`
+- 许可证：`LICENSE`
